@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>스카이 파일럿 - 비행기 조종 게임</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color: transparent; user-select:none; }
+  html, body { width:100%; height:100%; overflow:hidden; background:#0a1a2f; font-family:'Malgun Gothic', 'Segoe UI', sans-serif; }
+  #wrap { position:relative; width:100%; height:100%; }
+  canvas { display:block; width:100%; height:100%; touch-action:none; }
+
+  #hud {
+    position:absolute; top:0; left:0; width:100%; padding:14px 18px;
+    display:flex; justify-content:space-between; align-items:flex-start;
+    pointer-events:none; color:#fff; text-shadow:0 2px 6px rgba(0,0,0,0.6);
+  }
+  #hud .score { font-size:28px; font-weight:800; letter-spacing:1px; }
+  #hud .sub { font-size:13px; opacity:0.85; margin-top:2px; }
+  #fuelBox { width:160px; }
+  #fuelBar { width:100%; height:14px; background:rgba(255,255,255,0.2); border-radius:8px; overflow:hidden; border:1px solid rgba(255,255,255,0.35); }
+  #fuelFill { height:100%; width:100%; background:linear-gradient(90deg,#4ade80,#22c55e); transition:width 0.15s linear, background 0.3s; }
+  #fuelLabel { font-size:11px; margin-bottom:4px; opacity:0.9; }
+
+  .overlay {
+    position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center;
+    background:radial-gradient(circle at 50% 30%, rgba(20,40,70,0.55), rgba(5,10,20,0.85));
+    color:#fff; text-align:center; padding:20px;
+  }
+  .overlay h1 { font-size:clamp(28px,6vw,48px); margin-bottom:10px; text-shadow:0 4px 12px rgba(0,0,0,0.6); letter-spacing:1px; }
+  .overlay p { font-size:clamp(13px,2.2vw,16px); opacity:0.85; margin:4px 0; line-height:1.6; }
+  .overlay .bigscore { font-size:clamp(20px,4vw,32px); margin:14px 0 6px; font-weight:700; color:#ffd54f; }
+  .btn {
+    margin-top:22px; padding:14px 38px; font-size:18px; font-weight:700; color:#0a1a2f;
+    background:linear-gradient(180deg,#ffe066,#ffb700); border:none; border-radius:30px; cursor:pointer;
+    box-shadow:0 6px 0 #b37c00, 0 10px 20px rgba(0,0,0,0.4); letter-spacing:1px;
+    transition:transform 0.08s;
+  }
+  .btn:active { transform:translateY(4px); box-shadow:0 2px 0 #b37c00, 0 4px 10px rgba(0,0,0,0.4); }
+  .hidden { display:none !important; }
+
+  #touchControls {
+    position:absolute; left:0; right:0; bottom:0; display:flex; justify-content:space-between;
+    padding:0 18px 22px; pointer-events:none;
+  }
+  .tbtn {
+    pointer-events:auto; width:78px; height:78px; border-radius:50%;
+    background:rgba(255,255,255,0.14); border:2px solid rgba(255,255,255,0.4);
+    display:flex; align-items:center; justify-content:center; font-size:30px; color:#fff;
+    backdrop-filter:blur(2px);
+  }
+  .tbtn:active { background:rgba(255,255,255,0.32); }
+  #vertPad { display:flex; flex-direction:column; gap:12px; }
+  #boostPad { display:flex; align-items:flex-end; }
+
+  #howto {
+    position:absolute; top:14px; right:16px; color:#fff; opacity:0.75; font-size:12px; text-align:right;
+    text-shadow:0 2px 6px rgba(0,0,0,0.6); pointer-events:none; line-height:1.5;
+  }
+  @media (max-width:720px){ #howto{ display:none; } }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game"></canvas>
+
+  <div id="hud">
+    <div>
+      <div class="score" id="scoreText">0 m</div>
+      <div class="sub" id="bestText">최고 기록: 0 m</div>
+    </div>
+    <div id="fuelBox">
+      <div id="fuelLabel">연료</div>
+      <div id="fuelBar"><div id="fuelFill"></div></div>
+    </div>
+  </div>
+
+  <div id="howto">↑ / W : 상승&nbsp;&nbsp; ↓ / S : 하강<br>Shift / Space : 부스터&nbsp;&nbsp; P : 일시정지</div>
+
+  <div id="startOverlay" class="overlay">
+    <h1>✈️ 스카이 파일럿</h1>
+    <p>장애물을 피하고 별을 모아 최대한 멀리 날아가세요!</p>
+    <p>↑↓ 또는 W/S로 고도 조절, Shift/Space로 부스터 사용 (연료 소모)</p>
+    <button class="btn" id="startBtn">비행 시작</button>
+  </div>
+
+  <div id="overOverlay" class="overlay hidden">
+    <h1>추락!</h1>
+    <div class="bigscore" id="finalScore">0 m</div>
+    <p id="newBestMsg"></p>
+    <button class="btn" id="restartBtn">다시 도전</button>
+  </div>
+
+  <div id="touchControls" class="hidden">
+    <div id="vertPad">
+      <div class="tbtn" id="upBtn">▲</div>
+      <div class="tbtn" id="downBtn">▼</div>
+    </div>
+    <div id="boostPad">
+      <div class="tbtn" id="boostBtn">🔥</div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  let W, H, DPR;
+
+  function resize(){
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth; H = window.innerHeight;
+    canvas.width = W * DPR; canvas.height = H * DPR;
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // ---------- Audio (simple WebAudio beeps, no assets) ----------
+  let actx = null;
+  function ensureAudio(){ if(!actx){ try{ actx = new (window.AudioContext||window.webkitAudioContext)(); }catch(e){} } }
+  function beep(freq, dur, type, vol){
+    if(!actx) return;
+    const o = actx.createOscillator(); const g = actx.createGain();
+    o.type = type||'sine'; o.frequency.value = freq;
+    g.gain.value = vol!==undefined?vol:0.08;
+    o.connect(g); g.connect(actx.destination);
+    const t = actx.currentTime;
+    g.gain.setValueAtTime(g.gain.value, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t+dur);
+    o.start(t); o.stop(t+dur);
+  }
+  const sfx = {
+    coin: ()=>beep(1046, 0.12, 'triangle', 0.09),
+    hit: ()=>{ beep(120,0.35,'sawtooth',0.15); },
+    boost: ()=>beep(300,0.08,'square',0.05),
+    start: ()=>{ beep(523,0.1,'sine',0.08); setTimeout(()=>beep(784,0.15,'sine',0.08),90); }
+  };
+
+  // ---------- Game State ----------
+  const STATE = { START:0, PLAY:1, OVER:2, PAUSE:3 };
+  let state = STATE.START;
+  let best = Number(localStorage.getItem('skyPilotBest')||0);
+  document.getElementById('bestText').textContent = `최고 기록: ${best} m`;
+
+  let plane, obstacles, stars, particles, clouds, mountains;
+  let distance, speed, baseSpeed, elapsed, spawnTimer, starTimer, fuel, shakeT;
+  let keys = {};
+
+  function initGame(){
+    plane = { x: W*0.22, y: H*0.5, vy: 0, angle:0, r: 20, boosting:false };
+    obstacles = [];
+    stars = [];
+    particles = [];
+    distance = 0;
+    baseSpeed = 240;
+    speed = baseSpeed;
+    elapsed = 0;
+    spawnTimer = 0;
+    starTimer = 0;
+    fuel = 100;
+    shakeT = 0;
+
+    clouds = [];
+    for(let i=0;i<8;i++){
+      clouds.push({ x: Math.random()*W, y: Math.random()*H*0.6, s: 0.5+Math.random()*1.2, sp: 20+Math.random()*30 });
+    }
+    mountains = [];
+    for(let i=0;i<6;i++){
+      mountains.push({ x: i*(W/3), w: W/3+60, h: 60+Math.random()*90 });
+    }
+  }
+
+  function resetForRestart(){ initGame(); state = STATE.PLAY; }
+
+  // ---------- Input ----------
+  window.addEventListener('keydown', (e)=>{
+    if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key)) e.preventDefault();
+    keys[e.key.toLowerCase()] = true;
+    ensureAudio();
+    if(e.key === 'p' || e.key === 'P'){
+      if(state === STATE.PLAY) state = STATE.PAUSE;
+      else if(state === STATE.PAUSE) state = STATE.PLAY;
+    }
+    if(e.key === 'Enter'){
+      if(state === STATE.START) doStart();
+      else if(state === STATE.OVER) doRestart();
+    }
+  });
+  window.addEventListener('keyup', (e)=>{ keys[e.key.toLowerCase()] = false; });
+
+  function isUp(){ return keys['arrowup'] || keys['w']; }
+  function isDown(){ return keys['arrowdown'] || keys['s']; }
+  function isBoost(){ return keys['shift'] || keys[' ']; }
+
+  // touch controls
+  const touchState = { up:false, down:false, boost:false };
+  function bindTouch(id, key){
+    const el = document.getElementById(id);
+    const on = (e)=>{ e.preventDefault(); touchState[key] = true; ensureAudio(); };
+    const off = (e)=>{ e.preventDefault(); touchState[key] = false; };
+    el.addEventListener('touchstart', on, {passive:false});
+    el.addEventListener('touchend', off, {passive:false});
+    el.addEventListener('touchcancel', off, {passive:false});
+    el.addEventListener('mousedown', on);
+    el.addEventListener('mouseup', off);
+    el.addEventListener('mouseleave', off);
+  }
+  bindTouch('upBtn','up'); bindTouch('downBtn','down'); bindTouch('boostBtn','boost');
+
+  if('ontouchstart' in window || navigator.maxTouchPoints>0){
+    document.getElementById('touchControls').classList.remove('hidden');
+  }
+
+  // ---------- UI wiring ----------
+  const startOverlay = document.getElementById('startOverlay');
+  const overOverlay = document.getElementById('overOverlay');
+  document.getElementById('startBtn').addEventListener('click', doStart);
+  document.getElementById('restartBtn').addEventListener('click', doRestart);
+
+  function doStart(){
+    ensureAudio(); sfx.start();
+    initGame();
+    state = STATE.PLAY;
+    startOverlay.classList.add('hidden');
+    overOverlay.classList.add('hidden');
+  }
+  function doRestart(){
+    ensureAudio();
+    resetForRestart();
+    overOverlay.classList.add('hidden');
+  }
+
+  function gameOver(){
+    state = STATE.OVER;
+    sfx.hit();
+    shakeT = 0.4;
+    const dist = Math.floor(distance);
+    document.getElementById('finalScore').textContent = `${dist} m`;
+    const msg = document.getElementById('newBestMsg');
+    if(dist > best){
+      best = dist;
+      localStorage.setItem('skyPilotBest', String(best));
+      msg.textContent = '🎉 신기록 달성!';
+      document.getElementById('bestText').textContent = `최고 기록: ${best} m`;
+    } else {
+      msg.textContent = '';
+    }
+    overOverlay.classList.remove('hidden');
+  }
+
+  // ---------- Spawning ----------
+  function spawnObstacle(){
+    const gapSize = Math.max(150, 260 - elapsed*2);
+    const gapY = 80 + Math.random() * (H - 160 - gapSize);
+    const w = 64;
+    obstacles.push({ x: W+w, w, gapY, gapSize, passed:false, kind: Math.random()<0.5?'pipe':'bird' , birdPhase: Math.random()*Math.PI*2});
+  }
+  function spawnStar(){
+    stars.push({ x: W+20, y: 60+Math.random()*(H-120), r:10, collected:false, phase: Math.random()*Math.PI*2 });
+  }
+
+  // ---------- Update ----------
+  let lastTime = performance.now();
+  function update(dt){
+    elapsed += dt;
+    speed = baseSpeed + elapsed*4 + (plane.boosting? 160:0);
+    distance += speed*dt/40;
+
+    // fuel
+    plane.boosting = isBoost() && fuel>0;
+    if(plane.boosting){
+      fuel -= dt*32;
+      if(Math.random()<0.6) particles.push({ x:plane.x-plane.r*0.6, y:plane.y+plane.r*0.3, vx:-speed*0.6-40*Math.random(), vy:(Math.random()-0.5)*40, life:0.4, r:4+Math.random()*3, c: Math.random()<0.5?'#ffb703':'#ff6b35' });
+    } else {
+      fuel += dt*6;
+    }
+    fuel = Math.max(0, Math.min(100, fuel));
+
+    // plane physics
+    const lift = isUp() || touchState.up ? -560 : 0;
+    const dive = isDown() || touchState.down ? 560 : 0;
+    const boosting = plane.boosting || touchState.boost;
+    if(touchState.boost) plane.boosting = fuel>0;
+    const gravity = 900;
+    plane.vy += (gravity + lift + dive) * dt;
+    plane.vy = Math.max(-620, Math.min(620, plane.vy));
+    plane.y += plane.vy * dt;
+    plane.angle = Math.max(-0.5, Math.min(0.6, plane.vy/700));
+
+    if(plane.y - plane.r < 0){ plane.y = plane.r; plane.vy = Math.max(plane.vy,0); }
+    if(plane.y + plane.r > H){ plane.y = H-plane.r; crashed(); }
+
+    // exhaust particles (always a bit)
+    if(Math.random()<0.5) particles.push({ x:plane.x-plane.r*0.7, y:plane.y+2, vx:-speed*0.5, vy:(Math.random()-0.5)*20, life:0.3, r:2+Math.random()*2, c:'rgba(255,255,255,0.6)' });
+
+    // spawn timers
+    spawnTimer -= dt; starTimer -= dt;
+    const spawnInterval = Math.max(1.0, 1.9 - elapsed*0.01);
+    if(spawnTimer<=0){ spawnObstacle(); spawnTimer = spawnInterval; }
+    if(starTimer<=0){ spawnStar(); starTimer = 1.3 + Math.random()*1.4; }
+
+    // obstacles
+    for(const o of obstacles){
+      o.x -= speed*dt;
+      if(o.kind==='bird'){
+        o.birdPhase += dt*3;
+        o.gapY += Math.sin(o.birdPhase)*0.6;
+      }
+      if(!o.passed && o.x+o.w < plane.x){ o.passed = true; distance += 5; }
+      // collision
+      const topH = o.gapY, botY = o.gapY+o.gapSize;
+      const withinX = plane.x+plane.r*0.7 > o.x && plane.x-plane.r*0.7 < o.x+o.w;
+      if(withinX){
+        if(plane.y - plane.r*0.6 < topH || plane.y + plane.r*0.6 > botY){ crashed(); }
+      }
+    }
+    obstacles = obstacles.filter(o=>o.x+o.w > -20);
+
+    // stars
+    for(const s of stars){
+      s.x -= speed*dt;
+      s.phase += dt*4;
+      if(!s.collected){
+        const dx = s.x-plane.x, dy=(s.y+Math.sin(s.phase)*6)-plane.y;
+        if(Math.hypot(dx,dy) < plane.r+s.r){
+          s.collected = true; distance += 20; sfx.coin();
+          for(let i=0;i<10;i++) particles.push({ x:s.x,y:s.y, vx:(Math.random()-0.5)*160, vy:(Math.random()-0.5)*160, life:0.5, r:2+Math.random()*2, c:'#ffd54f' });
+        }
+      }
+    }
+    stars = stars.filter(s=> s.x > -30 && !s.collected);
+
+    // particles
+    for(const p of particles){ p.x += p.vx*dt; p.y += p.vy*dt; p.life -= dt; }
+    particles = particles.filter(p=>p.life>0);
+
+    // background
+    for(const c of clouds){
+      c.x -= c.sp*dt;
+      if(c.x < -100){ c.x = W+100; c.y = Math.random()*H*0.6; }
+    }
+    for(const m of mountains){
+      m.x -= speed*0.3*dt;
+      if(m.x + m.w < 0){ m.x += mountains.length*(W/3); m.h = 60+Math.random()*90; }
+    }
+
+    if(shakeT>0) shakeT -= dt;
+  }
+
+  function crashed(){
+    if(state===STATE.PLAY) gameOver();
+  }
+
+  // ---------- Draw ----------
+  function draw(){
+    // sky gradient
+    const g = ctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0,'#1e3c72'); g.addColorStop(0.5,'#3a6ea5'); g.addColorStop(1,'#8fd3f4');
+    ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+
+    ctx.save();
+    if(shakeT>0){ const sx=(Math.random()-0.5)*shakeT*30, sy=(Math.random()-0.5)*shakeT*30; ctx.translate(sx,sy); }
+
+    // clouds
+    ctx.fillStyle = 'rgba(255,255,255,0.55)';
+    for(const c of clouds){ drawCloud(c.x,c.y,c.s); }
+
+    // mountains
+    ctx.fillStyle = 'rgba(20,40,60,0.5)';
+    for(const m of mountains){
+      ctx.beginPath();
+      ctx.moveTo(m.x, H);
+      ctx.lineTo(m.x+m.w*0.5, H-m.h);
+      ctx.lineTo(m.x+m.w, H);
+      ctx.closePath(); ctx.fill();
+    }
+
+    // obstacles
+    for(const o of obstacles) drawObstacle(o);
+
+    // stars
+    for(const s of stars) drawStar(s.x, s.y+Math.sin(s.phase)*6, s.r);
+
+    // particles
+    for(const p of particles){
+      ctx.globalAlpha = Math.max(0,p.life*2);
+      ctx.fillStyle = p.c;
+      ctx.beginPath(); ctx.arc(p.x,p.y,p.r,0,Math.PI*2); ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+
+    // plane
+    drawPlane(plane);
+
+    ctx.restore();
+  }
+
+  function drawCloud(x,y,s){
+    ctx.beginPath();
+    ctx.ellipse(x,y,30*s,16*s,0,0,Math.PI*2);
+    ctx.ellipse(x+22*s,y+6*s,22*s,13*s,0,0,Math.PI*2);
+    ctx.ellipse(x-22*s,y+6*s,20*s,12*s,0,0,Math.PI*2);
+    ctx.fill();
+  }
+
+  function drawObstacle(o){
+    ctx.fillStyle = o.kind==='pipe' ? '#2f9e44' : '#7048e8';
+    // top
+    ctx.fillRect(o.x, 0, o.w, o.gapY);
+    // bottom
+    ctx.fillRect(o.x, o.gapY+o.gapSize, o.w, H-(o.gapY+o.gapSize));
+    // caps
+    ctx.fillStyle = o.kind==='pipe' ? '#237032' : '#4c2889';
+    ctx.fillRect(o.x-4, o.gapY-16, o.w+8, 16);
+    ctx.fillRect(o.x-4, o.gapY+o.gapSize, o.w+8, 16);
+  }
+
+  function drawStar(x,y,r){
+    ctx.save();
+    ctx.translate(x,y);
+    ctx.fillStyle = '#ffd54f';
+    ctx.strokeStyle = '#f59f00';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    for(let i=0;i<5;i++){
+      const a = -Math.PI/2 + i*(2*Math.PI/5);
+      const a2 = a + Math.PI/5;
+      ctx.lineTo(Math.cos(a)*r, Math.sin(a)*r);
+      ctx.lineTo(Math.cos(a2)*r*0.45, Math.sin(a2)*r*0.45);
+    }
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawPlane(p){
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(p.angle);
+    // boost flame
+    if(p.boosting){
+      ctx.fillStyle = '#ff922b';
+      ctx.beginPath();
+      ctx.moveTo(-p.r*0.9,0);
+      ctx.lineTo(-p.r*1.8, -6);
+      ctx.lineTo(-p.r*2.2, 0);
+      ctx.lineTo(-p.r*1.8, 6);
+      ctx.closePath(); ctx.fill();
+    }
+    // body
+    ctx.fillStyle = '#e8590c';
+    ctx.beginPath();
+    ctx.moveTo(p.r*1.3, 0);
+    ctx.lineTo(-p.r*0.9, -p.r*0.5);
+    ctx.lineTo(-p.r*0.4, 0);
+    ctx.lineTo(-p.r*0.9, p.r*0.5);
+    ctx.closePath(); ctx.fill();
+    // wing
+    ctx.fillStyle = '#495057';
+    ctx.beginPath();
+    ctx.moveTo(p.r*0.1,-p.r*0.15);
+    ctx.lineTo(-p.r*0.3,-p.r*1.1);
+    ctx.lineTo(-p.r*0.55,-p.r*1.05);
+    ctx.lineTo(-p.r*0.35,-p.r*0.1);
+    ctx.closePath(); ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(p.r*0.1,p.r*0.15);
+    ctx.lineTo(-p.r*0.3,p.r*1.1);
+    ctx.lineTo(-p.r*0.55,p.r*1.05);
+    ctx.lineTo(-p.r*0.35,p.r*0.1);
+    ctx.closePath(); ctx.fill();
+    // cockpit
+    ctx.fillStyle = '#a5d8ff';
+    ctx.beginPath();
+    ctx.ellipse(p.r*0.35,0,p.r*0.28,p.r*0.22,0,0,Math.PI*2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // ---------- HUD ----------
+  function updateHUD(){
+    document.getElementById('scoreText').textContent = `${Math.floor(distance)} m`;
+    const fill = document.getElementById('fuelFill');
+    fill.style.width = fuel+'%';
+    fill.style.background = fuel<25 ? 'linear-gradient(90deg,#ff6b6b,#e03131)' : 'linear-gradient(90deg,#4ade80,#22c55e)';
+  }
+
+  // ---------- Main Loop ----------
+  function loop(now){
+    const dt = Math.min(0.033, (now-lastTime)/1000);
+    lastTime = now;
+
+    if(state === STATE.PLAY){
+      update(dt);
+      updateHUD();
+    } else if(state === STATE.START){
+      // idle background animation
+      for(const c of clouds){ c.x -= c.sp*dt; if(c.x<-100){ c.x=W+100; c.y=Math.random()*H*0.6; } }
+    }
+
+    draw();
+
+    if(state===STATE.PAUSE){
+      ctx.fillStyle='rgba(0,0,0,0.4)'; ctx.fillRect(0,0,W,H);
+      ctx.fillStyle='#fff'; ctx.font='bold 32px sans-serif'; ctx.textAlign='center';
+      ctx.fillText('일시정지 (P)', W/2, H/2);
+    }
+
+    requestAnimationFrame(loop);
+  }
+
+  // init idle scene for start screen
+  initGame();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
